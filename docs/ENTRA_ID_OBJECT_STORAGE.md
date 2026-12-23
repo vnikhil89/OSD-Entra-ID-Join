@@ -7,7 +7,7 @@ Replace every value in `<angle brackets>` with your own.
 ## 1. Bucket
 
 1. Create a bucket and keep its visibility **Private**.
-2. Upload the provisioning package, for example as `entra/bulk-join.ppkg`.
+2. Upload the provisioning package, for example as `OSD.ppkg`.
 3. Copy the object's URL: bucket > object > **View object details** > **URL path (URI)**.
 
        https://objectstorage.<region>.oraclecloud.com/n/<namespace>/b/<bucket>/o/<object>.ppkg
@@ -31,7 +31,7 @@ If the image is built in another compartment:
     Allow dynamic-group '<domain>'/'<dynamic group>' to read objects in compartment id <bucket compartment OCID> where all {target.bucket.name='<bucket>', target.object.name='<object>'}
 
 - `<domain>` is the identity domain of the dynamic group, usually `Default`.
-- `<object>` is the plain object name, such as `entra/bulk-join.ppkg`. Do not write `%2F` here.
+- `<object>` is the plain object name, such as `OSD.ppkg`. If the object is in a folder, write the `/` here, not the `%2F` shown in the URL.
 - `in tenancy` instead of `in compartment id ...` also works, but only in a policy created in the root compartment.
 
 ### Statements for people who renew the package (only if they are not OCI administrators)
@@ -109,9 +109,9 @@ Expect `Provisioning package applied` and `AzureAdJoined : YES`. In the Entra ad
 The token lasts 180 days at most. Renew it about two weeks early:
 
 1. Create a new package with a new bulk token in Windows Configuration Designer.
-2. Upload it under the same name:
+2. Upload it under the same object name. This example uses `OSD.ppkg`; use the name you gave the script:
 
-       oci os object put --namespace-name <namespace> --bucket-name <bucket> --name <object> --file new.ppkg --force --region <region>
+       oci os object put --namespace-name <namespace> --bucket-name <bucket> --name OSD.ppkg --file OSD.ppkg --force --region <region>
 
 3. Deploy one test desktop from the existing image.
 

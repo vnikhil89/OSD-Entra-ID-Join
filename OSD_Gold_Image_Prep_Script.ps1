@@ -17,8 +17,8 @@ If Entra ID join is enabled, the provisioning package (.ppkg) can come from:
   so the image stops joining new desktops when the bulk token expires.
 
 Sample object URL (OCI Console > bucket > object > View object details > URL path (URI)):
-    https://objectstorage.ap-mumbai-1.oraclecloud.com/n/mynamespace/b/osd-ppkg-bucket/o/entra%2Fbulk-join.ppkg
-    region = ap-mumbai-1, namespace = mynamespace, bucket = osd-ppkg-bucket, object = entra/bulk-join.ppkg
+    https://objectstorage.ap-mumbai-1.oraclecloud.com/n/mynamespace/b/osd-ppkg-bucket/o/OSD.ppkg
+    region = ap-mumbai-1, namespace = mynamespace, bucket = osd-ppkg-bucket, object = OSD.ppkg
 
 Object Storage requirements:
 - A PRIVATE bucket. The .ppkg contains a bulk enrollment token, so do not use a public bucket or a
@@ -30,7 +30,7 @@ Object Storage requirements:
 - Runtime log on each desktop: C:\ProgramData\OSD\entra_ppkg.log
 
 Renewing the package (before the token expires; the maximum lifetime is 180 days):
-    oci os object put --bucket-name <bucket> --name <object> --file new.ppkg --force
+    oci os object put --bucket-name <bucket> --name OSD.ppkg --file OSD.ppkg --force
 
 Run as admin:
 PowerShell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\temp\Script.ps1"
@@ -184,8 +184,38 @@ Write-Host ""
 
 $script:ScriptRoot = if ($PSScriptRoot) { $PSScriptRoot } elseif ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocation.MyCommand.Path } else { (Get-Location).Path }
 
-$tmp_dir = "C:\temp"
-New-Item -ItemType Directory -Path $tmp_dir -Force | Out-Null
+function Protect-AdminDirectory {
+    # Creates a folder that only SYSTEM and Administrators can read or change. Scripts, secrets and
+    # installers handled here run elevated, and folders such as C:\temp are writable by ordinary users.
+    param([Parameter(Mandatory=$true)][string]$Path)
+
+    New-Item -ItemType Directory -Path $Path -Force -ErrorAction Stop | Out-Null
+    & icacls.exe $Path /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+    & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not restrict permissions on $Path (icacls exit code $LASTEXITCODE)." }
+    if (Get-ChildItem -LiteralPath $Path -Force) {
+        & icacls.exe "$Path\*" /reset /T /C /Q | Out-Null
+    }
+}
+
+function ConvertTo-PSLiteral {
+    # Returns a single-quoted PowerShell literal, so a value can never run as code in a generated script.
+    param([AllowNull()][AllowEmptyString()][string]$Value)
+    return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$Value) + "'"
+}
+
+$OSDRoot                 = "C:\ProgramData\OSD"
+$DomainJoinPersistScript = Join-Path $OSDRoot "domainjoin_secret.ps1"
+$tmp_dir                 = Join-Path $OSDRoot "work"
+
+try {
+    Protect-AdminDirectory -Path $OSDRoot
+    New-Item -ItemType Directory -Path $tmp_dir -Force -ErrorAction Stop | Out-Null
+}
+catch {
+    Write-Host ("ERROR: {0}" -f $_.Exception.Message) -ForegroundColor Red
+    exit 97
+}
 
 $Logfile = "$tmp_dir\osd_prep.log"
 Remove-Item -Path $Logfile -ErrorAction SilentlyContinue | Out-Null
@@ -196,7 +226,7 @@ $global:ProgressPreference = 'SilentlyContinue'
 function Logwrite {
     param([string]$logstring)
     $datentime = Get-Date -Format g
-    Add-Content $Logfile -Value ("{0}: {1}" -f $datentime, $logstring)
+    Add-Content $Logfile -Value ("{0}: {1}" -f $datentime, $logstring) -ErrorAction SilentlyContinue
 }
 
 function Remove-LegacyTempImagePrepArtifacts {
@@ -228,16 +258,6 @@ function Remove-LegacyTempImagePrepArtifacts {
 }
 
 Remove-LegacyTempImagePrepArtifacts
-
-$OSDRoot                 = "C:\ProgramData\OSD"
-$DomainJoinPersistScript = Join-Path $OSDRoot "domainjoin_secret.ps1"
-
-try {
-    New-Item -ItemType Directory -Path $OSDRoot -Force | Out-Null
-    Logwrite ("Ensured {0} exists." -f $OSDRoot)
-} catch {
-    Logwrite ("ERROR: Failed to create {0}: {1}" -f $OSDRoot, $_.Exception.Message)
-}
 
 # -------------------------------------------------------------------
 # Common helpers
@@ -411,10 +431,10 @@ try {
     Remove-Item -LiteralPath $OutFile, $partial -Force -ErrorAction SilentlyContinue
     Import-Module OCI.PSModules.Objectstorage
     $request = @{
-        Region          = '__REGION__'
-        NamespaceName   = '__NAMESPACE__'
-        BucketName      = '__BUCKET__'
-        ObjectName      = '__OBJECT__'
+        Region          = __REGION__
+        NamespaceName   = __NAMESPACE__
+        BucketName      = __BUCKET__
+        ObjectName      = __OBJECT__
         OutputFile      = $partial
         AuthType        = 'InstancePrincipal'
         TimeOutInMillis = 120000
@@ -435,10 +455,10 @@ catch {
     exit 1
 }
 '@
-    $content = $content.Replace('__REGION__', $Location.Region.Replace("'", "''"))
-    $content = $content.Replace('__NAMESPACE__', $Location.Namespace.Replace("'", "''"))
-    $content = $content.Replace('__BUCKET__', $Location.Bucket.Replace("'", "''"))
-    $content = $content.Replace('__OBJECT__', $Location.Object.Replace("'", "''"))
+    $content = $content.Replace('__REGION__', (ConvertTo-PSLiteral $Location.Region))
+    $content = $content.Replace('__NAMESPACE__', (ConvertTo-PSLiteral $Location.Namespace))
+    $content = $content.Replace('__BUCKET__', (ConvertTo-PSLiteral $Location.Bucket))
+    $content = $content.Replace('__OBJECT__', (ConvertTo-PSLiteral $Location.Object))
 
     New-Item -ItemType Directory -Path (Split-Path -Path $Path -Parent) -Force | Out-Null
     Set-Content -LiteralPath $Path -Value $content -Encoding UTF8
@@ -468,8 +488,7 @@ function Initialize-EntraPpkgObjectStorage {
     Write-Host ""
     Write-Host "Copy the URL from OCI Console > bucket > object > View object details > URL path (URI)." -ForegroundColor Cyan
     Write-Host "Format : https://objectstorage.<region>.oraclecloud.com/n/<namespace>/b/<bucket>/o/<object>.ppkg"
-    Write-Host "Sample : https://objectstorage.ap-mumbai-1.oraclecloud.com/n/mynamespace/b/osd-ppkg-bucket/o/entra%2Fbulk-join.ppkg" -ForegroundColor Green
-    Write-Host "         (%2F is the '/' in the object name entra/bulk-join.ppkg)"
+    Write-Host "Sample : https://objectstorage.ap-mumbai-1.oraclecloud.com/n/mynamespace/b/osd-ppkg-bucket/o/OSD.ppkg" -ForegroundColor Green
     Write-Host "Do not use a pre-authenticated request URL (it contains /p/<token>/)." -ForegroundColor Yellow
     Write-Host ""
 
@@ -1564,6 +1583,17 @@ function Ensure-PowerShell7Latest {
             -Code 27
     }
 
+    $signature = Get-AuthenticodeSignature -FilePath $msiPath
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation(,|$)') {
+        Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue
+        Write-ErrorExit `
+            -Message "The PowerShell 7 installer failed its signature check." `
+            -Cause "The downloaded MSI is not validly signed by Microsoft, so it was deleted." `
+            -Fix "Check the proxy or network path to GitHub, then rerun." `
+            -Details ("Signature status: {0}" -f $signature.Status) `
+            -Code 34
+    }
+
     $args = "/i `"$msiPath`" /qn /norestart ADD_EXPLORER_CONTEXT_MENU_OPENPOWERSHELL=0 ENABLE_PSREMOTING=0"
 
     Write-Host ("Installing PowerShell 7 from {0}..." -f $msiPath) -ForegroundColor Cyan
@@ -2105,13 +2135,12 @@ if ($partOfDomain) {
 				-DomainController $firstTagDC
 
 			# ONLY WRITE AFTER VALIDATION PASSES
-			Add-Content -Path $DomainJoinPersistScript -Value "`$UserOCID = `"$userSecretOCID`"" -Encoding UTF8
-			Add-Content -Path $DomainJoinPersistScript -Value "`$PassOCID = `"$passSecretOCID`"" -Encoding UTF8
-			Add-Content -Path $DomainJoinPersistScript -Value "`$DomainName = `"$domname`"" -Encoding UTF8
-			Add-Content -Path $DomainJoinPersistScript -Value "`$DomainNameList = `"$DC_str`"" -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$UserOCID = " + (ConvertTo-PSLiteral $userSecretOCID)) -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$PassOCID = " + (ConvertTo-PSLiteral $passSecretOCID)) -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$DomainName = " + (ConvertTo-PSLiteral $domname)) -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$DomainNameList = " + (ConvertTo-PSLiteral $DC_str)) -Encoding UTF8
 
-			$ou_dn_escaped = $ou_dn.Replace("'", "''")
-			Add-Content -Path $DomainJoinPersistScript -Value "`$ComOUfolder = `'$ou_dn_escaped`'" -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$ComOUfolder = " + (ConvertTo-PSLiteral $ou_dn)) -Encoding UTF8
 
 			$tagTz = ($freeFormTags.'osd_ib:ad_timezone' | ForEach-Object { "$_".Trim() })
 			if (-not [string]::IsNullOrWhiteSpace($tagTz)) {
@@ -2146,13 +2175,12 @@ if ($partOfDomain) {
 				-DomainController $firstVaultDC
 
 			# ONLY WRITE AFTER VALIDATION PASSES
-			Add-Content -Path $DomainJoinPersistScript -Value "`$UserOCID = `"$userSecretOCID`"" -Encoding UTF8
-			Add-Content -Path $DomainJoinPersistScript -Value "`$PassOCID = `"$passwdSecretOCID`"" -Encoding UTF8
-			Add-Content -Path $DomainJoinPersistScript -Value "`$DomainName = `"$domname`"" -Encoding UTF8
-			Add-Content -Path $DomainJoinPersistScript -Value "`$DomainNameList = `"$DC_str`"" -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$UserOCID = " + (ConvertTo-PSLiteral $userSecretOCID)) -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$PassOCID = " + (ConvertTo-PSLiteral $passwdSecretOCID)) -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$DomainName = " + (ConvertTo-PSLiteral $domname)) -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$DomainNameList = " + (ConvertTo-PSLiteral $DC_str)) -Encoding UTF8
 
-			$ou_dn_escaped = $ou_dn.Replace("'", "''")
-			Add-Content -Path $DomainJoinPersistScript -Value "`$ComOUfolder = `'$ou_dn_escaped`'" -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$ComOUfolder = " + (ConvertTo-PSLiteral $ou_dn)) -Encoding UTF8
 
 			$script:ad_timezone = input_timezone
 		}
@@ -2178,6 +2206,7 @@ if ($partOfDomain) {
 
 			} while (-not $valid)
 
+			Write-Host "WARNING: This password is stored as plain text in the image until a desktop joins the domain. Use a delegated join-only account, or the OCI Vault mode." -ForegroundColor Yellow
 			$securePassword = Read-Host -Prompt "AD join password" -AsSecureString
 			$BSTR = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
 			try {
@@ -2210,27 +2239,25 @@ if ($partOfDomain) {
 				-OUDN $ou_dn `
 				-DomainController $firstManualDC
 
-			Add-Content -Path $DomainJoinPersistScript -Value "`$DomainName = `"$domname`"" -Encoding UTF8
-			Add-Content -Path $DomainJoinPersistScript -Value "`$ADuser = `"$user`"" -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$DomainName = " + (ConvertTo-PSLiteral $domname)) -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$ADuser = " + (ConvertTo-PSLiteral $user)) -Encoding UTF8
 
-			$pwdEscaped = $password -replace "'", "''"
-			Add-Content -Path $DomainJoinPersistScript -Value "`$ADpassword = '$pwdEscaped'" -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$ADpassword = " + (ConvertTo-PSLiteral $password)) -Encoding UTF8
 
 			# clear password AFTER all validation
 			$password = $null
 
 			$DC_str = $DomainControllerList
-			Add-Content -Path $DomainJoinPersistScript -Value "`$DomainNameList = `"$DC_str`"" -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$DomainNameList = " + (ConvertTo-PSLiteral $DC_str)) -Encoding UTF8
 
-			$ou_dn_escaped = $ou_dn.Replace("'", "''")
-			Add-Content -Path $DomainJoinPersistScript -Value "`$ComOUfolder = `'$ou_dn_escaped`'" -Encoding UTF8
+			Add-Content -Path $DomainJoinPersistScript -Value ("`$ComOUfolder = " + (ConvertTo-PSLiteral $ou_dn)) -Encoding UTF8
 
 			$script:ad_timezone = input_timezone
 		}
     }
 
     $tz = if ($script:ad_timezone) { $script:ad_timezone } else { "UTC" }
-    Add-Content -Path $DomainJoinPersistScript -Value "`$TimezoneId = `"$tz`"" -Encoding UTF8
+    Add-Content -Path $DomainJoinPersistScript -Value ("`$TimezoneId = " + (ConvertTo-PSLiteral $tz)) -Encoding UTF8
 
     $domainjoin_input2 = @'
 $ResolvedUserSecretOCID = $null
@@ -2528,18 +2555,18 @@ function Write-UnattendXml {
     $entraPpkgCommand = ""
     if (-not [string]::IsNullOrWhiteSpace($EntraPpkgPath)) {
         # Escape single quotes for the generated helper script
-        $entraPpkgPathLiteral = $EntraPpkgPath.Replace("'", "''")
-        $helperScriptLiteral = (Join-Path $unattendDir "Install-EntraPpkg.ps1").Replace("'", "''")
-        $unattendLiteral = $unattend.Replace("'", "''")
+        $entraPpkgPathLiteral = ConvertTo-PSLiteral $EntraPpkgPath
+        $helperScriptLiteral = ConvertTo-PSLiteral (Join-Path $unattendDir "Install-EntraPpkg.ps1")
+        $unattendLiteral = ConvertTo-PSLiteral $unattend
 
         # Write a short helper script so the unattend Path stays well under the limit
         $helperScript = Join-Path $unattendDir "Install-EntraPpkg.ps1"
         $helperScriptContent = @'
 param()
-$pkg = '__PKG__'
-$downloadScript = '__DOWNLOAD__'   # empty when the package is baked into the image
-$helperScriptPath = '__HELPER__'
-$unattendPath = '__UNATTEND__'
+$pkg = __PKG__
+$downloadScript = __DOWNLOAD__   # empty when the package is baked into the image
+$helperScriptPath = __HELPER__
+$unattendPath = __UNATTEND__
 $log = 'C:\ProgramData\OSD\entra_ppkg.log'
 $installed = $false
 
@@ -2594,7 +2621,7 @@ finally {
 }
 exit 0
 '@
-        $helperScriptContent = $helperScriptContent.Replace('__PKG__', $entraPpkgPathLiteral).Replace('__HELPER__', $helperScriptLiteral).Replace('__UNATTEND__', $unattendLiteral).Replace('__DOWNLOAD__', $EntraDownloadScript.Replace("'", "''"))
+        $helperScriptContent = $helperScriptContent.Replace('__PKG__', $entraPpkgPathLiteral).Replace('__HELPER__', $helperScriptLiteral).Replace('__UNATTEND__', $unattendLiteral).Replace('__DOWNLOAD__', (ConvertTo-PSLiteral $EntraDownloadScript))
 
         New-Item -ItemType Directory -Path $unattendDir -Force | Out-Null
         Set-Content -Path $helperScript -Value $helperScriptContent -Encoding UTF8
@@ -2927,8 +2954,6 @@ if ($imageMode -eq '2') {
         '3' {
             $joinMode = "manual"
 
-            $manualUsername = (Read-Host -Prompt "AD username").Trim()
-            $manualPassword = (Read-Host -Prompt "AD password").Trim()
             $manualDomainFQDN = (Read-Host -Prompt "Domain FQDN (e.g. example.com)").Trim()
             $manualDCList = (Read-Host -Prompt "Domain controller FQDN(s) (optional, comma-separated; Enter to skip)").Trim()
 

@@ -58,9 +58,9 @@ With mode 3, option 1, each deployed desktop downloads the current .ppkg from Ob
 
        https://objectstorage.<region>.oraclecloud.com/n/<namespace>/b/<bucket>/o/<object>.ppkg
 
-4. Before the token expires (180 days at most), upload the new package under the same name:
+4. Before the token expires (180 days at most), upload the renewed package under the same object name. This example uses `OSD.ppkg`; use the name you gave the script:
 
-       oci os object put --bucket-name <bucket> --name <object> --file new.ppkg --force
+       oci os object put --bucket-name <bucket> --name OSD.ppkg --file OSD.ppkg --force
 
 Full guide, including how to create and update the policy: [docs/ENTRA_ID_OBJECT_STORAGE.md](docs/ENTRA_ID_OBJECT_STORAGE.md)
 
@@ -69,6 +69,16 @@ Each desktop writes its result to `C:\ProgramData\OSD\entra_ppkg.log`.
 ## Security notes
 
 Do not commit passwords, tokens, Vault secrets, provisioning packages, or other credentials to this repository. Use your organization's approved secret-management method whenever possible.
+
+The script keeps its log, generated scripts and temporary files in `C:\ProgramData\OSD`, which only SYSTEM and Administrators can open. It installs PowerShell 7 only if the installer is signed by Microsoft.
+
+Know these limits before production use:
+
+- **Instance principal:** any user on a desktop can use the VM's OCI permissions. Give the dynamic group only the read access it needs, and treat the `.ppkg` as something desktop users could obtain.
+- **Manual AD credentials:** the password is stored as plain text in the image until a desktop joins the domain. Prefer the OCI Vault mode, with a delegated join-only account.
+- **Windows Update:** the default answer disables it on deployed desktops. Choose `n`, or rebuild the image regularly with current patches.
+- **First RDP sign-in:** until the first user signs in, all authenticated users can use Remote Desktop on that desktop. Limit network access with security lists or NSGs.
+- **Launcher:** it runs whatever is on this repository's `main` branch, elevated. Protect that branch, or pin a reviewed version with `-ExpectedSha256`.
 
 
 ## License

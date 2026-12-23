@@ -19,11 +19,22 @@ param(
     [string]$ScriptUri = 'https://raw.githubusercontent.com/vnikhil89/OSD-Entra-ID-Join/main/OSD_Gold_Image_Prep_Script.ps1',
 
     # Leave blank to cache beside this launcher.
-    [string]$CachePath = ''
+    [string]$CachePath = '',
+
+    # Optional. When set, only a script with this SHA256 hash is run.
+    [ValidatePattern('^([0-9A-Fa-f]{64})?$')]
+    [string]$ExpectedSha256 = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+# The downloaded script runs elevated, so never fetch it over an unprotected connection.
+if ($ScriptUri -notmatch '^https://') {
+    Write-Host 'ScriptUri must start with https://' -ForegroundColor Red
+    exit 1
+}
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 if ([string]::IsNullOrWhiteSpace($CachePath)) {
     $launcherDirectory = if ($PSScriptRoot) {
@@ -50,6 +61,11 @@ function Test-DownloadedScript {
     }
 
     if ((Get-Item -LiteralPath $Path).Length -lt 1024) {
+        return $false
+    }
+
+    if ($ExpectedSha256 -and (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $ExpectedSha256) {
+        Write-LauncherMessage 'The script does not match the expected SHA256 hash.' Red
         return $false
     }
 
