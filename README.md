@@ -70,3 +70,7 @@ Each desktop writes its result to `C:\ProgramData\OSD\entra_ppkg.log`.
 
 Do not commit passwords, tokens, Vault secrets, provisioning packages, or other credentials to this repository. Use your organization's approved secret-management method whenever possible.
 
+
+## License
+
+MIT. See [LICENSE](LICENSE). Based on the original project by [TestThingsTech](https://github.com/TestThingsTech/OSD-Gold-Image-Prep-Script).
