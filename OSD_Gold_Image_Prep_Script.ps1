@@ -1136,9 +1136,18 @@ function Set-DefaultUserVisualFx {
     }
     finally {
         if ($hiveWasLoadedByThisFunction) {
-            try {
-                & reg.exe unload "HKU\DefUser" | Out-Null
-            } catch {}
+            # PowerShell keeps registry handles open until they are collected, which blocks the unload.
+            for ($i = 1; $i -le 5; $i++) {
+                [gc]::Collect()
+                [gc]::WaitForPendingFinalizers()
+                & cmd.exe /c 'reg.exe unload "HKU\DefUser" >nul 2>&1'
+                if ($LASTEXITCODE -eq 0) { break }
+                Start-Sleep -Seconds 1
+            }
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "WARNING: The Default User registry hive could not be unloaded. It is released at the next restart or shutdown." -ForegroundColor Yellow
+                Logwrite "WARNING: Could not unload HKU\DefUser."
+            }
         }
     }
 }
